@@ -227,7 +227,7 @@ export class PromiseAudit {
         return audit.#thenable(next, operation);
       },
       catch(onRejected) {
-        audit.#observeRejection(operation);
+        if (typeof onRejected === 'function') audit.#observeRejection(operation);
         const next = base.catch(onRejected);
         return audit.#thenable(next, operation);
       },

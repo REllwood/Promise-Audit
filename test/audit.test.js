@@ -105,6 +105,16 @@ test('a rejection handler on a derived wrapper chain shares observation state', 
   assert.equal(analysis.findings.unobservedRejections.length, 0);
 });
 
+test('catch without a handler does not count as observing a rejection', () => {
+  const audit = new PromiseAudit();
+  audit.startCapture('Catch without handler');
+  audit.track('Unhandled through catch', new Promise(() => {})).catch();
+  audit.track('Handled through catch', new Promise(() => {})).catch(() => 'handled');
+  const trace = audit.stopCapture();
+  assert.equal(trace.operations[0].rejectionObserved, false);
+  assert.equal(trace.operations[1].rejectionObserved, true);
+});
+
 test('work from an earlier capture cannot change a later capture on the same instance', async () => {
   let time = 0;
   const audit = new PromiseAudit({ clock: () => time });
