@@ -10,7 +10,7 @@
 
 </div>
 
-A promise nobody awaited, a loop that fetched ten things one after another, a job that never settled. None of these throw an error, so they're easy to miss. Promise Audit wraps the async work you label, records when each piece started, what it waited on and when it settled, and flags the patterns that look wrong.
+A promise nobody awaited, a loop that fetched ten things one after another, a job that never settled. None of these throw an error, so they are easy to miss. Promise Audit wraps the async work you label, records when each piece started, what it waited on and when it settled, and flags the patterns that look wrong.
 
 ## What it does
 
@@ -56,7 +56,7 @@ node src/cli.js fixtures/sample-trace.json    # summarise a saved trace
 
 ## Status
 
-v0.1 only sees promises you pass through its API. It doesn't hook every promise in the runtime. Next up are OpenTelemetry correlation, Deno and Bun support, and a flame-style view of async waits.
+v0.1 only sees promises you pass through its API. It does not hook every promise in the runtime. Next up are OpenTelemetry correlation, Deno and Bun support, and a flame-style view of async waits.
 
 ## Development
 
