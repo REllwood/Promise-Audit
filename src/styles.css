@@ -67,7 +67,8 @@ main { min-height: calc(100vh - 5rem); display: grid; grid-template-columns: min
 .trace-columns > aside { border-left: 1px solid var(--rule); background: #efede7; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: .74rem; }
-th, td { border-top: 1px solid var(--rule); padding: .65rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th, td { border-top: 1px solid var(--rule); padding: .65rem; text-align: left; vertical-align: top; overflow-wrap: break-word; }
+td:last-child { overflow-wrap: anywhere; }
 .state { font-weight: 850; text-transform: uppercase; font-size: .65rem; letter-spacing: .05em; }
 .state.fulfilled { color: var(--green); }
 .state.rejected { color: var(--red); }

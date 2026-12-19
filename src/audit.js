@@ -121,12 +121,12 @@ export class PromiseAudit {
       rejectionObservedAt: null
     };
 
-    if (this.#operations.size >= this.#maxEvents) {
+    if (this.#operations.size >= Math.min(this.#maxEvents, MAX_IMPORTED_OPERATIONS)) {
       this.#droppedEvents += 1;
       const fallback = typeof promiseOrFactory === 'function'
         ? Promise.resolve().then(promiseOrFactory)
         : Promise.resolve(promiseOrFactory);
-      return this.#thenable(fallback, '');
+      return this.#thenable(fallback, null);
     }
 
     this.#operations.set(id, operation);
@@ -147,16 +147,15 @@ export class PromiseAudit {
       }
     );
     base.then(
-      () => this.#settle(id, 'fulfilled'),
+      () => this.#settle(operation, 'fulfilled'),
       () => {
-        this.#settle(id, 'rejected');
+        this.#settle(operation, 'rejected');
         queueMicrotask(() => {
-          const current = this.#operations.get(id);
-          if (current && !current.rejectionObserved) this.#recordEvent('rejection-unobserved-at-checkpoint', id);
+          if (this.#owns(operation) && !operation.rejectionObserved) this.#recordEvent('rejection-unobserved-at-checkpoint', id);
         });
       }
     );
-    return this.#thenable(publicPromise, id);
+    return this.#thenable(publicPromise, operation);
   }
 
   annotate(operationId, options = {}) {
@@ -199,42 +198,45 @@ export class PromiseAudit {
     if (!this.#active) throw new RangeError('Start a development capture before recording work.');
   }
 
-  #settle(id, status) {
-    const operation = this.#operations.get(id);
-    if (!operation || operation.status !== 'pending') return;
+  // Operation ids restart with every capture, so only the operation object
+  // itself identifies work that belongs to the current capture.
+  #owns(operation) {
+    return operation !== null && this.#operations.get(operation.id) === operation;
+  }
+
+  #settle(operation, status) {
+    if (!this.#owns(operation) || operation.status !== 'pending') return;
     operation.status = status;
     operation.settledAt = finiteTime(this.#clock(), 'Promise settlement');
-    this.#recordEvent(status, id);
+    this.#recordEvent(status, operation.id);
   }
 
-  #observeRejection(id) {
-    if (!id) return;
-    const operation = this.#operations.get(id);
-    if (!operation || operation.rejectionObserved) return;
+  #observeRejection(operation) {
+    if (!this.#owns(operation) || operation.rejectionObserved) return;
     operation.rejectionObserved = true;
     operation.rejectionObservedAt = finiteTime(this.#clock(), 'Rejection observation');
-    this.#recordEvent('rejection-observed', id);
+    this.#recordEvent('rejection-observed', operation.id);
   }
 
-  #thenable(base, id) {
+  #thenable(base, operation) {
     const audit = this;
     return {
       then(onFulfilled, onRejected) {
-        if (typeof onRejected === 'function') audit.#observeRejection(id);
+        if (typeof onRejected === 'function') audit.#observeRejection(operation);
         const next = base.then(onFulfilled, onRejected);
-        return audit.#thenable(next, id);
+        return audit.#thenable(next, operation);
       },
       catch(onRejected) {
-        audit.#observeRejection(id);
+        if (typeof onRejected === 'function') audit.#observeRejection(operation);
         const next = base.catch(onRejected);
-        return audit.#thenable(next, id);
+        return audit.#thenable(next, operation);
       },
       finally(onFinally) {
         const next = base.finally(onFinally);
-        return audit.#thenable(next, id);
+        return audit.#thenable(next, operation);
       },
       get auditId() {
-        return id;
+        return operation?.id ?? '';
       },
       [Symbol.toStringTag]: 'Promise'
     };
@@ -298,11 +300,14 @@ export function validateTrace(value) {
   if ((value.limitations?.length ?? 0) > 20) {
     throw new RangeError('Trace limitations must contain at most 20 entries.');
   }
-  const markers = Array.isArray(value.markers) ? value.markers.map((marker, index) => ({
-    id: boundedText(marker.id ?? `marker-${index + 1}`, `Marker ${index + 1} id`, 100, true),
-    name: boundedText(marker.name ?? 'Unnamed marker', `Marker ${index + 1} name`, 160, true),
-    at: finiteTime(marker.at, `Marker ${index + 1} time`)
-  })) : [];
+  const markers = Array.isArray(value.markers) ? value.markers.map((marker, index) => {
+    if (!marker || typeof marker !== 'object' || Array.isArray(marker)) throw new TypeError(`Marker ${index + 1} must be an object.`);
+    return {
+      id: boundedText(marker.id ?? `marker-${index + 1}`, `Marker ${index + 1} id`, 100, true),
+      name: boundedText(marker.name ?? 'Unnamed marker', `Marker ${index + 1} name`, 160, true),
+      at: finiteTime(marker.at, `Marker ${index + 1} time`)
+    };
+  }) : [];
   return {
     traceVersion: 1,
     instrumentationVersion: boundedText(value.instrumentationVersion ?? 'unknown', 'Instrumentation version', 50, true),
@@ -423,6 +428,16 @@ export function exportTraceReport(analysisValue, format = 'json', options = {}) 
     coverage: analysisValue.coverage,
     limitation: analysisValue.limitation,
     valuesCaptured: false
+  };
+  const rewrittenSources = new Map(report.operations.map(({ id, source }) => [id, source]));
+  const rewriteFindings = (findings) => findings.map((finding) => ({
+    ...finding,
+    source: finding.operationIds.map((id) => rewrittenSources.get(id)).filter(Boolean).join(', ')
+  }));
+  report.findings = {
+    unobservedRejections: rewriteFindings(analysisValue.findings.unobservedRejections),
+    longPending: rewriteFindings(analysisValue.findings.longPending),
+    serialObservations: rewriteFindings(analysisValue.findings.serialObservations)
   };
   if (format === 'json') return JSON.stringify(report, null, 2);
   if (format !== 'html') throw new RangeError('Unsupported trace export format.');

@@ -105,6 +105,42 @@ test('a rejection handler on a derived wrapper chain shares observation state', 
   assert.equal(analysis.findings.unobservedRejections.length, 0);
 });
 
+test('catch without a handler does not count as observing a rejection', () => {
+  const audit = new PromiseAudit();
+  audit.startCapture('Catch without handler');
+  audit.track('Unhandled through catch', new Promise(() => {})).catch();
+  audit.track('Handled through catch', new Promise(() => {})).catch(() => 'handled');
+  const trace = audit.stopCapture();
+  assert.equal(trace.operations[0].rejectionObserved, false);
+  assert.equal(trace.operations[1].rejectionObserved, true);
+});
+
+test('work from an earlier capture cannot change a later capture on the same instance', async () => {
+  let time = 0;
+  const audit = new PromiseAudit({ clock: () => time });
+  audit.startCapture('First capture');
+  let finishEarlier;
+  const earlier = audit.track('Earlier work', new Promise((resolve) => { finishEarlier = resolve; }));
+  time = 10;
+  audit.stopCapture();
+  audit.startCapture('Second capture');
+  let finishLater;
+  const later = audit.track('Later work', new Promise((resolve) => { finishLater = resolve; }));
+  time = 20;
+  finishEarlier();
+  await earlier;
+  time = 50;
+  finishLater();
+  await later;
+  time = 60;
+  const trace = audit.stopCapture();
+  assert.equal(trace.operations.length, 1);
+  assert.equal(trace.operations[0].label, 'Later work');
+  assert.equal(trace.operations[0].settledAt, 50);
+  assert.equal(trace.operations[0].rejectionObservedAt, 50);
+  assert.equal(trace.lifecycleEvents.filter(({ type }) => type === 'fulfilled').length, 1);
+});
+
 test('analysis reports pending duration and declared serial groups without causal certainty', async () => {
   let time = 0;
   const audit = new PromiseAudit({ clock: () => time });
@@ -145,6 +181,17 @@ test('buffer exhaustion labels the trace partial rather than hiding dropped even
   assert.match(trace.partialReason, /buffer limit/i);
 });
 
+test('a capture with a raised event limit stays within what analysis accepts', async () => {
+  const audit = new PromiseAudit({ maxEvents: 20_000 });
+  audit.startCapture('Large fixture');
+  for (let index = 0; index < 5_001; index += 1) audit.track(`Operation ${index}`, index);
+  await Promise.resolve();
+  const trace = audit.stopCapture();
+  assert.equal(trace.operations.length, 5_000);
+  assert.equal(trace.status, 'partial');
+  assert.equal(analyseTrace(trace).operations.length, 5_000);
+});
+
 test('import rejects trace metadata overflow instead of silently truncating it', () => {
   const base = {
     traceVersion: 1,
@@ -166,6 +213,10 @@ test('import rejects trace metadata overflow instead of silently truncating it',
   assert.throws(
     () => validateTrace({ ...base, limitations: Array(21).fill('Limit') }),
     /at most 20/
+  );
+  assert.throws(
+    () => validateTrace({ ...base, markers: [null] }),
+    /Marker 1 must be an object/
   );
 });
 
@@ -191,4 +242,22 @@ test('exports rewrite paths and explicitly declare that values were not captured
   const html = exportTraceReport(analysis, 'html');
   assert.doesNotMatch(html, /<script>fixture/);
   assert.match(html, /&lt;script&gt;/);
+});
+
+test('exports rewrite the source paths inside findings as well as operations', () => {
+  const analysis = analyseTrace(validateTrace({
+    traceVersion: 1,
+    endedAt: 100,
+    operations: [
+      { id: 'p1', label: 'Rejected work', source: '/workspace/src/a.js:4', startedAt: 0, settledAt: 10, status: 'rejected' },
+      { id: 'p2', label: 'First serial item', source: '/workspace/src/b.js:7', serialGroup: 'loop', startedAt: 10, settledAt: 20, status: 'fulfilled', rejectionObserved: true },
+      { id: 'p3', label: 'Second serial item', source: '/workspace/src/b.js:7', serialGroup: 'loop', startedAt: 20, settledAt: 30, status: 'fulfilled', rejectionObserved: true }
+    ]
+  }));
+  const json = exportTraceReport(analysis, 'json', { workspaceRoot: '/workspace' });
+  assert.doesNotMatch(json, /\/workspace\//);
+  const report = JSON.parse(json);
+  assert.equal(report.findings.unobservedRejections[0].source, 'src/a.js:4');
+  assert.equal(report.findings.serialObservations[0].source, 'src/b.js:7, src/b.js:7');
+  assert.equal(analysis.findings.unobservedRejections[0].source, '/workspace/src/a.js:4');
 });
