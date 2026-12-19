@@ -214,6 +214,10 @@ test('import rejects trace metadata overflow instead of silently truncating it',
     () => validateTrace({ ...base, limitations: Array(21).fill('Limit') }),
     /at most 20/
   );
+  assert.throws(
+    () => validateTrace({ ...base, markers: [null] }),
+    /Marker 1 must be an object/
+  );
 });
 
 test('exports rewrite paths and explicitly declare that values were not captured', () => {

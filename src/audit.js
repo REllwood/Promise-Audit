@@ -300,11 +300,14 @@ export function validateTrace(value) {
   if ((value.limitations?.length ?? 0) > 20) {
     throw new RangeError('Trace limitations must contain at most 20 entries.');
   }
-  const markers = Array.isArray(value.markers) ? value.markers.map((marker, index) => ({
-    id: boundedText(marker.id ?? `marker-${index + 1}`, `Marker ${index + 1} id`, 100, true),
-    name: boundedText(marker.name ?? 'Unnamed marker', `Marker ${index + 1} name`, 160, true),
-    at: finiteTime(marker.at, `Marker ${index + 1} time`)
-  })) : [];
+  const markers = Array.isArray(value.markers) ? value.markers.map((marker, index) => {
+    if (!marker || typeof marker !== 'object' || Array.isArray(marker)) throw new TypeError(`Marker ${index + 1} must be an object.`);
+    return {
+      id: boundedText(marker.id ?? `marker-${index + 1}`, `Marker ${index + 1} id`, 100, true),
+      name: boundedText(marker.name ?? 'Unnamed marker', `Marker ${index + 1} name`, 160, true),
+      at: finiteTime(marker.at, `Marker ${index + 1} time`)
+    };
+  }) : [];
   return {
     traceVersion: 1,
     instrumentationVersion: boundedText(value.instrumentationVersion ?? 'unknown', 'Instrumentation version', 50, true),
