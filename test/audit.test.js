@@ -105,6 +105,32 @@ test('a rejection handler on a derived wrapper chain shares observation state', 
   assert.equal(analysis.findings.unobservedRejections.length, 0);
 });
 
+test('work from an earlier capture cannot change a later capture on the same instance', async () => {
+  let time = 0;
+  const audit = new PromiseAudit({ clock: () => time });
+  audit.startCapture('First capture');
+  let finishEarlier;
+  const earlier = audit.track('Earlier work', new Promise((resolve) => { finishEarlier = resolve; }));
+  time = 10;
+  audit.stopCapture();
+  audit.startCapture('Second capture');
+  let finishLater;
+  const later = audit.track('Later work', new Promise((resolve) => { finishLater = resolve; }));
+  time = 20;
+  finishEarlier();
+  await earlier;
+  time = 50;
+  finishLater();
+  await later;
+  time = 60;
+  const trace = audit.stopCapture();
+  assert.equal(trace.operations.length, 1);
+  assert.equal(trace.operations[0].label, 'Later work');
+  assert.equal(trace.operations[0].settledAt, 50);
+  assert.equal(trace.operations[0].rejectionObservedAt, 50);
+  assert.equal(trace.lifecycleEvents.filter(({ type }) => type === 'fulfilled').length, 1);
+});
+
 test('analysis reports pending duration and declared serial groups without causal certainty', async () => {
   let time = 0;
   const audit = new PromiseAudit({ clock: () => time });

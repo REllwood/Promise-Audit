@@ -126,7 +126,7 @@ export class PromiseAudit {
       const fallback = typeof promiseOrFactory === 'function'
         ? Promise.resolve().then(promiseOrFactory)
         : Promise.resolve(promiseOrFactory);
-      return this.#thenable(fallback, '');
+      return this.#thenable(fallback, null);
     }
 
     this.#operations.set(id, operation);
@@ -147,16 +147,15 @@ export class PromiseAudit {
       }
     );
     base.then(
-      () => this.#settle(id, 'fulfilled'),
+      () => this.#settle(operation, 'fulfilled'),
       () => {
-        this.#settle(id, 'rejected');
+        this.#settle(operation, 'rejected');
         queueMicrotask(() => {
-          const current = this.#operations.get(id);
-          if (current && !current.rejectionObserved) this.#recordEvent('rejection-unobserved-at-checkpoint', id);
+          if (this.#owns(operation) && !operation.rejectionObserved) this.#recordEvent('rejection-unobserved-at-checkpoint', id);
         });
       }
     );
-    return this.#thenable(publicPromise, id);
+    return this.#thenable(publicPromise, operation);
   }
 
   annotate(operationId, options = {}) {
@@ -199,42 +198,45 @@ export class PromiseAudit {
     if (!this.#active) throw new RangeError('Start a development capture before recording work.');
   }
 
-  #settle(id, status) {
-    const operation = this.#operations.get(id);
-    if (!operation || operation.status !== 'pending') return;
+  // Operation ids restart with every capture, so only the operation object
+  // itself identifies work that belongs to the current capture.
+  #owns(operation) {
+    return operation !== null && this.#operations.get(operation.id) === operation;
+  }
+
+  #settle(operation, status) {
+    if (!this.#owns(operation) || operation.status !== 'pending') return;
     operation.status = status;
     operation.settledAt = finiteTime(this.#clock(), 'Promise settlement');
-    this.#recordEvent(status, id);
+    this.#recordEvent(status, operation.id);
   }
 
-  #observeRejection(id) {
-    if (!id) return;
-    const operation = this.#operations.get(id);
-    if (!operation || operation.rejectionObserved) return;
+  #observeRejection(operation) {
+    if (!this.#owns(operation) || operation.rejectionObserved) return;
     operation.rejectionObserved = true;
     operation.rejectionObservedAt = finiteTime(this.#clock(), 'Rejection observation');
-    this.#recordEvent('rejection-observed', id);
+    this.#recordEvent('rejection-observed', operation.id);
   }
 
-  #thenable(base, id) {
+  #thenable(base, operation) {
     const audit = this;
     return {
       then(onFulfilled, onRejected) {
-        if (typeof onRejected === 'function') audit.#observeRejection(id);
+        if (typeof onRejected === 'function') audit.#observeRejection(operation);
         const next = base.then(onFulfilled, onRejected);
-        return audit.#thenable(next, id);
+        return audit.#thenable(next, operation);
       },
       catch(onRejected) {
-        audit.#observeRejection(id);
+        audit.#observeRejection(operation);
         const next = base.catch(onRejected);
-        return audit.#thenable(next, id);
+        return audit.#thenable(next, operation);
       },
       finally(onFinally) {
         const next = base.finally(onFinally);
-        return audit.#thenable(next, id);
+        return audit.#thenable(next, operation);
       },
       get auditId() {
-        return id;
+        return operation?.id ?? '';
       },
       [Symbol.toStringTag]: 'Promise'
     };
