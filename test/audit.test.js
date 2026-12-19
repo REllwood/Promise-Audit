@@ -171,6 +171,17 @@ test('buffer exhaustion labels the trace partial rather than hiding dropped even
   assert.match(trace.partialReason, /buffer limit/i);
 });
 
+test('a capture with a raised event limit stays within what analysis accepts', async () => {
+  const audit = new PromiseAudit({ maxEvents: 20_000 });
+  audit.startCapture('Large fixture');
+  for (let index = 0; index < 5_001; index += 1) audit.track(`Operation ${index}`, index);
+  await Promise.resolve();
+  const trace = audit.stopCapture();
+  assert.equal(trace.operations.length, 5_000);
+  assert.equal(trace.status, 'partial');
+  assert.equal(analyseTrace(trace).operations.length, 5_000);
+});
+
 test('import rejects trace metadata overflow instead of silently truncating it', () => {
   const base = {
     traceVersion: 1,

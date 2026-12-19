@@ -121,7 +121,7 @@ export class PromiseAudit {
       rejectionObservedAt: null
     };
 
-    if (this.#operations.size >= this.#maxEvents) {
+    if (this.#operations.size >= Math.min(this.#maxEvents, MAX_IMPORTED_OPERATIONS)) {
       this.#droppedEvents += 1;
       const fallback = typeof promiseOrFactory === 'function'
         ? Promise.resolve().then(promiseOrFactory)
