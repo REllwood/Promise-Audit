@@ -426,6 +426,16 @@ export function exportTraceReport(analysisValue, format = 'json', options = {}) 
     limitation: analysisValue.limitation,
     valuesCaptured: false
   };
+  const rewrittenSources = new Map(report.operations.map(({ id, source }) => [id, source]));
+  const rewriteFindings = (findings) => findings.map((finding) => ({
+    ...finding,
+    source: finding.operationIds.map((id) => rewrittenSources.get(id)).filter(Boolean).join(', ')
+  }));
+  report.findings = {
+    unobservedRejections: rewriteFindings(analysisValue.findings.unobservedRejections),
+    longPending: rewriteFindings(analysisValue.findings.longPending),
+    serialObservations: rewriteFindings(analysisValue.findings.serialObservations)
+  };
   if (format === 'json') return JSON.stringify(report, null, 2);
   if (format !== 'html') throw new RangeError('Unsupported trace export format.');
   const escape = (value) => String(value).replace(/[&<>"']/gu, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);

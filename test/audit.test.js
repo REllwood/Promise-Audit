@@ -218,3 +218,21 @@ test('exports rewrite paths and explicitly declare that values were not captured
   assert.doesNotMatch(html, /<script>fixture/);
   assert.match(html, /&lt;script&gt;/);
 });
+
+test('exports rewrite the source paths inside findings as well as operations', () => {
+  const analysis = analyseTrace(validateTrace({
+    traceVersion: 1,
+    endedAt: 100,
+    operations: [
+      { id: 'p1', label: 'Rejected work', source: '/workspace/src/a.js:4', startedAt: 0, settledAt: 10, status: 'rejected' },
+      { id: 'p2', label: 'First serial item', source: '/workspace/src/b.js:7', serialGroup: 'loop', startedAt: 10, settledAt: 20, status: 'fulfilled', rejectionObserved: true },
+      { id: 'p3', label: 'Second serial item', source: '/workspace/src/b.js:7', serialGroup: 'loop', startedAt: 20, settledAt: 30, status: 'fulfilled', rejectionObserved: true }
+    ]
+  }));
+  const json = exportTraceReport(analysis, 'json', { workspaceRoot: '/workspace' });
+  assert.doesNotMatch(json, /\/workspace\//);
+  const report = JSON.parse(json);
+  assert.equal(report.findings.unobservedRejections[0].source, 'src/a.js:4');
+  assert.equal(report.findings.serialObservations[0].source, 'src/b.js:7, src/b.js:7');
+  assert.equal(analysis.findings.unobservedRejections[0].source, '/workspace/src/a.js:4');
+});
